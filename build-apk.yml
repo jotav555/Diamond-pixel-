@@ -1,0 +1,72 @@
+name: Gerar APK
+
+on:
+  workflow_dispatch:
+  push:
+    branches: [main, master]
+
+permissions:
+  contents: read
+
+jobs:
+  apk:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - name: Baixar código
+        uses: actions/checkout@v4
+
+      - name: Configurar Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: 22
+
+      - name: Configurar Java
+        uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: 21
+
+      - name: Preparar projeto Android
+        shell: bash
+        run: |
+          set -euo pipefail
+          mkdir -p www
+          cp index.html www/index.html
+
+          # Baixa a fonte usada pelo jogo e troca a referência externa por um arquivo local.
+          if curl -fL --retry 3 -o www/pix.ttf \
+            'https://github.com/google/fonts/raw/main/ofl/pixelifysans/PixelifySans%5Bwght%5D.ttf'; then
+            sed -i 's#<link href="https://fonts.googleapis[^>]*>#<style>@font-face{font-family:"Pixelify Sans";src:url(pix.ttf)}</style>#' www/index.html
+          fi
+
+          cat > package.json <<'JSON'
+          {
+            "name": "diamond-link",
+            "version": "1.0.0",
+            "private": true,
+            "description": "Diamond Link Android app"
+          }
+          JSON
+
+          npm install --no-audit --no-fund @capacitor/core@7 @capacitor/cli@7 @capacitor/android@7
+          npx cap init 'Diamond Link' com.diamondlink.jogo --web-dir www
+          npx cap add android
+
+          MANIFEST='android/app/src/main/AndroidManifest.xml'
+          sed -i 's#<application#<uses-permission android:name="android.permission.VIBRATE"/>\n    <application#' "$MANIFEST"
+          sed -i 's#<activity#<activity android:screenOrientation="portrait"#' "$MANIFEST"
+
+      - name: Compilar APK
+        run: |
+          cd android
+          chmod +x gradlew
+          ./gradlew assembleDebug --no-daemon
+
+      - name: Disponibilizar APK
+        uses: actions/upload-artifact@v4
+        with:
+          name: diamond-link-apk
+          path: android/app/build/outputs/apk/debug/app-debug.apk
+          if-no-files-found: error
+          retention-days: 14
